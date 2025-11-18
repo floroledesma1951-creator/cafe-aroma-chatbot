@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Café Aroma — Chatbot Final</title>
+<style>
+  body { font-family: "Poppins", sans-serif; background: url('https://images.unsplash.com/photo-1511920170033-f8396924c348?auto=format&fit=crop&w=1350&q=80') no-repeat center/cover; height:100vh; margin:0; display:flex; align-items:center; justify-content:center;}
+  .container { width:420px; height:680px; background:rgba(255,255,255,0.96); border-radius:16px; box-shadow:0 12px 30px rgba(0,0,0,0.25); display:flex; flex-direction:column; overflow:hidden; }
+  .header { background:linear-gradient(135deg,#6f3d1e,#b9773d); color:#fff; padding:14px; display:flex; align-items:center; gap:12px; font-weight:600;}
+  .header img{width:34px;height:34px;border-radius:6px;border:2px solid rgba(255,255,255,0.18)}
+  #chatlog { flex:1; padding:14px; overflow:auto; display:flex; flex-direction:column; gap:8px; background: rgba(255,255,255,0.6); }
+  .msg { max-width:82%; padding:10px 14px; border-radius:12px; line-height:1.4;}
+  .bot { align-self:flex-start; background:#efe0d1; box-shadow:0 2px 6px rgba(0,0,0,0.06);}
+  .user { align-self:flex-end; background:#d39a61; color:#fff; box-shadow:0 2px 6px rgba(0,0,0,0.06);}
+  .inputArea { display:flex; border-top:1px solid #eee; padding:8px; gap:8px; }
+  input[type="text"] { flex:1; padding:12px; border-radius:8px; border:1px solid #ddd; outline:none; font-size:15px; }
+  button { background:#6f3d1e; color:white; border:none; padding:10px 14px; border-radius:8px; cursor:pointer; font-weight:600 }
+  button:hover{background:#5a2d13}
+  .share { text-align:center; padding:8px; border-top:1px solid #eee; background:#faf6f2; }
+  .small { font-size:0.9em; color:#5b4636; }
+  code { background:#fff1e6; padding:2px 6px; border-radius:4px; }
+</style>
+</head>
+<body>
+  <div class="container" role="application" aria-label="Chatbot Café Aroma">
+    <div class="header"><img src="https://cdn-icons-png.flaticon.com/512/924/924514.png" alt=""><div>☕ Café Aroma — Asistente</div></div>
+
+    <div id="chatlog" aria-live="polite"></div>
+
+    <div class="inputArea">
+      <input id="userInput" type="text" placeholder="Escribe aquí... (Enter para enviar)">
+      <button id="sendBtn">Enviar</button>
+    </div>
+
+    <div class="share">
+      <a id="shareLink" href="#" target="_blank">🔗 Compartir este chat</a>
+    </div>
+  </div>
+
+<script>
+/* ------------------------
+   Datos del menú y estado
+   ------------------------ */
+const MENU = {
+  cafes: [
+    { nombre: "Espresso", precio: 5000 },
+    { nombre: "Americano", precio: 6000 },
+    { nombre: "Latte", precio: 7000 },
+    { nombre: "Cappuccino", precio: 7500 }
+  ],
+  panes: [
+    { nombre: "Croissant", precio: 4000 },
+    { nombre: "Pan de queso", precio: 3500 },
+    { nombre: "Baguette", precio: 5000 },
+    { nombre: "Pan integral", precio: 3800 }
+  ],
+  postres: [
+    { nombre: "Cheesecake", precio: 8500 },
+    { nombre: "Brownie", precio: 8000 },
+    { nombre: "Galleta", precio: 3000 },
+    { nombre: "Cupcake", precio: 4500 }
+  ]
+};
+
+const INFO = {
+  horarios: "🕒 Abrimos: Lun-Vie 7:00–20:00 • Sáb-Dom 8:00–18:00",
+  ubicacion: "📍 Calle 123 #45-67, Medellín"
+};
+
+let userName = null;
+let cart = []; // {nombre, precio, cantidad}
+let expecting = null; // null | "ask_more" | "ask_what_more"
+let lastCategoryShown = null;
+
+/* ------------------------
+   Helpers UI
+   ------------------------ */
+const chatlog = document.getElementById("chatlog");
+const input = document.getElementById("userInput");
+const sendBtn = document.getElementById("sendBtn");
+const shareLink = document.getElementById("shareLink");
+
+function addMsg(text, who="bot") {
+  const n = document.createElement("div");
+  n.className = "msg " + who;  /* <--- ARREGLADO */
+  n.innerHTML = text;
+  chatlog.appendChild(n);
+  chatlog.scrollTop = chatlog.scrollHeight;
+}
+
+// initial
+addMsg("<strong>¡Hola! 👋 Soy el asistente de <em>Café Aroma</em>. ¿Cómo te llamas?</strong>");
+
+shareLink.href = window.location.href;
+
+/* ------------------------
+   Texto / NLP helpers
+   ------------------------ */
+function normalize(s) {
+  return String(s||"")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g,"")
+    .trim();
+}
+
+// Levenshtein básico
+function levenshtein(a,b){
+  a = a || ""; b = b || "";
+  const m=a.length, n=b.length;
+  if(m===0) return n; if(n===0) return m;
+  const dp = Array(m+1).fill(null).map(()=>Array(n+1).fill(0));
+  for(let i=0;i<=m;i++) dp[i][0]=i;
+  for(let j=0;j<=n;j++) dp[0][j]=j;
+  for(let i=1;i<=m;i++){
+    for(let j=1;j<=n;j++){
+      const cost = a[i-1]===b[j-1]?0:1;
+      dp[i][j] = Math.min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1]+cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function isAffirmative(text){
+  const t = normalize(text);
+  return /\b(si|sí|claro|dale|ok|okey|va|vamos)\b/.test(t);
+}
+function isNegative(text){
+  const t = normalize(text);
+  return /\b(no|nop|nah|no gracias|nada mas|nada más)\b/.test(t);
+}
+
+/* ------------------------
+   Lógica de productos
+   ------------------------ */
+function allItemsList(){
+  return [].concat(MENU.cafes, MENU.panes, MENU.postres);
+}
+
+function findBestMatch(raw){
+  const t = normalize(raw).replace(/\s+/g," ");
+  for(const p of allItemsList()){
+    if(t.includes(normalize(p.nombre))) return {...p};
+  }
+  for(const p of allItemsList()){
+    const np = normalize(p.nombre);
+    const words = np.split(" ");
+    if(words.every(w=> t.includes(w))) return {...p};
+  }
+  for(const p of allItemsList()){
+    const compact = normalize(p.nombre).replace(/\s+/g,"");
+    if(compact.length>=3 && t.replace(/\s+/g,"").includes(compact.slice(0,3))) return {...p};
+  }
+  const tokens = t.split(/\s+/).filter(Boolean);
+  if(tokens.length){
+    for(const p of allItemsList()){
+      const np = normalize(p.nombre);
+      for(const tok of tokens){
+        if(Math.min(levenshtein(tok, np), levenshtein(tok, np.slice(0,3))) <= 2) return {...p};
+      }
+    }
+  }
+  return null;
+}
+
+function detectCategory(text){
+  const t = normalize(text);
+  if(/\b(cafe|cafes|café)\b/.test(t)) return "cafes";
+  if(/\b(pan|panes)\b/.test(t)) return "panes";
+  if(/\b(postre|postres|dulce)\b/.test(t)) return "postres";
+  return null;
+}
+
+function parseQuantityAndProduct(text){
+  const t = normalize(text);
+  const mNum = t.match(/^(\d+)\s+(.+)/);
+  if(mNum) return { qty: parseInt(mNum[1],10), rest: mNum[2] };
+
+  const map = {uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6};
+  const mWord = t.match(/^([a-z]+)\s+(.+)/);
+  if(mWord && map[mWord[1]]) return { qty: map[mWord[1]], rest: mWord[2] };
+
+  return { qty:1, rest: t };
+}
+
+/* ------------------------
+   Carrito
+   ------------------------ */
+function addToCart(item, qty=1){
+  const exist = cart.find(x => normalize(x.nombre)===normalize(item.nombre));
+  if(exist) exist.cantidad += qty;
+  else cart.push({ nombre: item.nombre, precio: item.precio, cantidad: qty });
+  addMsg(🛒 Agregado: <strong>${item.nombre}</strong> x${qty} — $${(item.precio*qty).toLocaleString()});
+}
+
+function showSummary(){
+  if(cart.length===0){
+    addMsg("Tu pedido está vacío ☺️");
+    return;
+  }
+  let html = "<strong>🧾 Resumen:</strong><br>";
+  let total=0;
+  for(const p of cart){
+    html += • ${p.nombre} x${p.cantidad} — $${(p.precio*p.cantidad).toLocaleString()}<br>;
+    total += p.precio*p.cantidad;
+  }
+  html += <br><strong>Total: $${total.toLocaleString()}</strong><br><br>;
+  html += Responde <code>confirmar</code> para finalizar o <code>cancelar</code> para borrar.;
+  addMsg(html);
+  expecting = "ask_more";
+}
+
+function confirmOrder(){
+  if(cart.length===0){
+    addMsg("No tienes productos aún.");
+    return;
+  }
+  const total = cart.reduce((s,p)=> s + p.precio*p.cantidad, 0);
+  addMsg(✅ Pedido confirmado. Total a pagar: <strong>$${total.toLocaleString()}</strong>. Gracias por tu compra ☕);
+  cart = [];
+  expecting = null;
+  lastCategoryShown = null;
+}
+
+/* ------------------------
+   Mostrar categorías
+   ------------------------ */
+function listCategory(cat){
+  lastCategoryShown = cat;
+  const items = MENU[cat];
+  let html = <strong>Opciones — ${cat}:</strong><br>;
+  items.forEach((it,i)=> html += (${i+1}) ${it.nombre} — $${it.precio}<br>);
+  html += <br>Escribe el nombre o el número (ej: <code>2</code>).;
+  addMsg(html);
+}
+
+/* ------------------------
+   Procesador principal
+   ------------------------ */
+function processUser(raw){
+  const rawTrim = String(raw||"").trim();
+  if(!rawTrim) return;
+
+  addMsg(rawTrim, "user");
+
+  if(!userName){
+    userName = rawTrim.split(/\s+/)[0];
+    userName = userName.charAt(0).toUpperCase()+userName.slice(1);
+    addMsg(¡Encantado, <strong>${userName}</strong>! 😊 ¿Qué te gustaría hoy? Escribe <em>ver menú</em> para iniciar.);
+    return;
+  }
+
+  const text = normalize(rawTrim);
+
+  if(/\b(horari|abren|cierran|hora)\b/.test(text)){
+    addMsg(INFO.horarios); return;
+  }
+  if(/\b(ubicaci|donde|direccion)\b/.test(text)){
+    addMsg(INFO.ubicacion); return;
+  }
+
+  if(/\b(resumen|pedido|total)\b/.test(text)){
+    showSummary(); return;
+  }
+  if(/\b(confirmar|pagar)\b/.test(text)){
+    conf
